@@ -1,0 +1,97 @@
+import sys
+print(sys.executable)
+import pandas as pd
+import cv2
+import urllib.request
+import numpy as np
+import os
+from datetime import datetime
+import face_recognition
+
+# Path to the directory containing images
+path = r'C:\Program Files\Python313\attendance\image_folder'
+# URL of the image stream
+url = 'http://192.168.88.119/cam-hi.jpg'
+
+# Path to the attendance directory
+attendance_path = os.path.join(os.getcwd(), 'attendance')
+
+# Create the attendance directory if it doesn't exist
+if not os.path.exists(attendance_path):
+    os.makedirs(attendance_path)
+
+# Check if Attendance.csv exists, and delete if it does
+if 'Attendance.csv' in os.listdir(attendance_path):
+    print("Attendance.csv already exists. Deleting...")
+    os.remove(os.path.join(attendance_path, "Attendance.csv"))
+
+# Create a new Attendance CSV if it doesn't exist
+df = pd.DataFrame(list())
+df.to_csv(os.path.join(attendance_path, "Attendance.csv"), index=False)
+
+images = []
+classNames = []
+myList = os.listdir(path)
+print(myList)
+
+for cl in myList:
+    curImg = cv2.imread(os.path.join(path, cl))
+    images.append(curImg)
+    classNames.append(os.path.splitext(cl)[0])
+print(classNames)
+
+def findEncodings(images):
+    encodeList = []
+    for img in images:
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        encodings = face_recognition.face_encodings(img)
+        if encodings:  # Check if encodings are found
+            encodeList.append(encodings[0])
+    return encodeList
+
+def markAttendance(name):
+    with open(os.path.join(attendance_path, "Attendance.csv"), 'r+') as f:
+        myDataList = f.readlines()
+        nameList = [entry.split(',')[0] for entry in myDataList]
+        if name not in nameList:  # Check after reading all names
+            now = datetime.now()
+            dtString = now.strftime('%H:%M:%S')
+            f.writelines(f'\n{name},{dtString}')
+
+encodeListKnown = findEncodings(images)
+print('Encoding Complete')
+
+# Uncomment this line if you want to use a webcam
+# cap = cv2.VideoCapture(0)
+
+while True:
+    img_resp = urllib.request.urlopen(url)
+    imgnp = np.array(bytearray(img_resp.read()), dtype=np.uint8)
+    img = cv2.imdecode(imgnp, -1)
+
+    imgS = cv2.resize(img, (0, 0), None, 0.25, 0.25)
+    imgS = cv2.cvtColor(imgS, cv2.COLOR_BGR2RGB)
+
+    facesCurFrame = face_recognition.face_locations(imgS)
+    encodesCurFrame = face_recognition.face_encodings(imgS, facesCurFrame)
+
+    for encodeFace, faceLoc in zip(encodesCurFrame, facesCurFrame):
+        matches = face_recognition.compare_faces(encodeListKnown, encodeFace)
+        faceDis = face_recognition.face_distance(encodeListKnown, encodeFace)
+        matchIndex = np.argmin(faceDis)
+
+        if matches[matchIndex]:
+            name = classNames[matchIndex].upper()
+            y1, x2, y2, x1 = faceLoc
+            y1, x2, y2, x1 = y1 * 4, x2 * 4, y2 * 4, x1 * 4
+            cv2.rectangle(img, (x1, y1), (x2, y2), (0, 255, 0), 2)
+            cv2.rectangle(img, (x1, y2 - 35), (x2, y2), (0, 255, 0), cv2.FILLED)
+            cv2.putText(img, name, (x1 + 6, y2 - 6), cv2.FONT_HERSHEY_COMPLEX, 1, (255, 255, 255), 2)
+            markAttendance(name)
+
+    cv2.imshow('Webcam', img)
+    key = cv2.waitKey(5)
+    if key == ord('q'):
+        break
+
+cv2.destroyAllWindows()
